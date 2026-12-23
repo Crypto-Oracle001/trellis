@@ -1,6 +1,7 @@
 import { EventStore } from './store.js'
 import { Ingester } from './ingest.js'
 import { createIndexerServer } from './server.js'
+import { createMetrics } from './metrics.js'
 
 function env(name, fallback) {
   const value = process.env[name]
@@ -51,17 +52,21 @@ if (config.startLedger && !store.getMeta('cursor')) {
   store.setMeta('start_ledger', config.startLedger)
 }
 
+const metrics = createMetrics()
+
 const ingester = new Ingester({
   store,
   rpcUrl: config.rpcUrl,
   contractId: config.contractId,
   pollIntervalMs: config.pollIntervalMs,
+  metrics,
 })
 ingester.on('gap', (gap) => console.warn('[indexer] retention gap detected:', gap))
 
 const server = createIndexerServer({
   store,
   ingester,
+  metrics,
   corsOrigin: config.corsOrigin,
   maxClients: config.maxClients,
   maxClientsPerIp: config.maxClientsPerIp,

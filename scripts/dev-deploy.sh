@@ -26,5 +26,6 @@ cat > "$OUT" <<ENV
 VITE_CONTRACT_ID=$CONTRACT_ID
 VITE_RPC_URL=${PUBLIC_RPC_URL:-http://localhost:8000/soroban/rpc}
 VITE_NETWORK_PASSPHRASE=$PASSPHRASE
+VITE_INDEXER_URL=${PUBLIC_INDEXER_URL:-http://localhost:8787}
 ENV
 echo "Deployed trellis_core: $CONTRACT_ID (admin: $ADMIN_ADDRESS)"

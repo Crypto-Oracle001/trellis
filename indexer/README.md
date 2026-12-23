@@ -47,13 +47,52 @@ reached, the frontend polls RPC directly as it did before.
 |---|---|
 | `GET /health` | Ingest status: last poll, last error, RPC vs. indexed ledger, current lag (`rpcLatestLedger - latestIndexedLedger`), last retention gap, number of connected clients. Returns `200` when healthy, `503` when degraded (e.g. recent poll error) or when lag exceeds `MAX_LAG_LEDGERS` |
 | `GET /events?agreementId=<64 hex>[&limit=&beforeLedger=]` | `{ events }`: stored events for one agreement, newest first, in the same shape RPC `getEvents` returns |
-| `GET /stats` | `{ agreements, milestonesLocked, latestIndexedLedger }` |
+| `GET /stats` | `{ agreements, milestonesLocked, latestIndexedLedger, totalLockedAmount }` |
+| `GET /metrics` | Prometheus text exposition format (`text/plain; version=0.0.4`), see [Metrics](#metrics) |
 | `GET /stream/events?agreementId=<64 hex>` | SSE: one `snapshot` event (full history), then an `events` event for each new batch |
 | `GET /stream/stats` | SSE: a `stats` event on connect and whenever newly indexed events arrive |
 
 The `/stream/*` endpoints return `429` when the requesting IP already has
 `MAX_SSE_CLIENTS_PER_IP` open streams, and `503` when the global
 `MAX_SSE_CLIENTS` cap is reached.
+
+## Metrics
+
+`GET /metrics` serves Prometheus text format with no extra dependencies. It
+exposes:
+
+| Metric | Type | Description |
+|---|---|---|
+| `trellis_indexer_poll_duration_seconds` | histogram | Duration of each `getEvents` poll |
+| `trellis_indexer_polls_total` | counter | Total polls attempted |
+| `trellis_indexer_rpc_errors_total` | counter | Total RPC errors encountered while polling |
+| `trellis_indexer_events_stored_total` | counter | Total events written to the database |
+| `trellis_indexer_sse_clients` | gauge | Currently connected SSE clients |
+| `trellis_indexer_lag_ledgers` | gauge | Current lag (`rpcLatestLedger - latestIndexedLedger`) |
+| `trellis_indexer_latest_indexed_ledger` | gauge | Highest ledger stored in the database |
+
+## Decoded payload columns
+
+During ingest, common payload fields are decoded from `value_xdr` into
+nullable columns on the `events` table (`milestone_id`, `amount`) so they can
+be filtered and aggregated without parsing XDR. A migration backfills these
+columns for rows stored before the change; rows whose payload does not carry
+the field keep `NULL`. `GET /stats` reports `totalLockedAmount`, the sum of
+decoded `amount` values across stored events.
+
+## Backfill
+
+If a retention gap is recorded (visible as `last_gap` in `/health`), the
+missing events can be recovered from another RPC or archive node:
+
+```bash
+npm run backfill -- --rpc <url> --from <ledger> --to <ledger>
+```
+
+The tool fetches events in the ledger range from `--rpc`, inserts them into
+the same database (`DB_PATH`), and clears `last_gap` once the range has been
+ingested, so `/health` no longer reports the gap. `--from` and `--to` are
+inclusive ledger numbers.
 
 See [DEPLOYMENT.md](../DEPLOYMENT.md#event-indexer--real-time-relay) for
 production deployment and the data-retention model.

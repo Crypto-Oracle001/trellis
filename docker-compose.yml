@@ -1,6 +1,7 @@
 # One-command local stack (#502): `docker compose up`
 #   stellar   - local Stellar/Soroban node (RPC on :8000)
 #   deployer  - builds + deploys trellis_core, writes frontend/.env.local
+#   indexer   - event indexer API on http://localhost:8787
 #   frontend  - Vite dev server on http://localhost:5173
 # CLI: `cargo run -p trellis_cli -- --network custom --rpc-url http://localhost:8000/soroban/rpc ...`
 services:
@@ -31,6 +32,22 @@ services:
         curl -fsSL https://github.com/stellar/stellar-cli/releases/download/v27.1.0/stellar-cli-27.1.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C /usr/local/bin stellar &&
         bash scripts/dev-deploy.sh
 
+  indexer:
+    build:
+      context: ./indexer
+    environment:
+      RPC_URL: http://stellar:8000/soroban/rpc
+      CONTRACT_ID: ${CONTRACT_ID:-}
+      DB_PATH: /data/indexer.db
+      PORT: "8787"
+    volumes:
+      - indexer-db:/data
+    ports:
+      - "8787:8787"
+    depends_on:
+      stellar:
+        condition: service_healthy
+
   frontend:
     image: node:22
     working_dir: /workspace/frontend
@@ -41,7 +58,10 @@ services:
     depends_on:
       deployer:
         condition: service_completed_successfully
+      indexer:
+        condition: service_started
     command: bash -c "npm ci && npm run dev -- --host 0.0.0.0"
 
 volumes:
   cargo-cache:
+  indexer-db:

@@ -1,19 +1,39 @@
 import { EventEmitter } from 'node:events'
-import { decodeBytesHex, decodeSymbol } from './scval.js'
+import { decodeBytesHex, decodeSymbol, decodeValueFields } from './scval.js'
 
 const PAGE_LIMIT = 100
 const RPC_TIMEOUT_MS = 30_000
 
-async function rpcCall(rpcUrl, method, params) {
-  const response = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
-  })
-  if (!response.ok) throw new Error(`RPC HTTP ${response.status}`)
+/** Process-wide counters exposed by the `/metrics` endpoint. */
+export const metrics = {
+  polls: 0,
+  pollLatencyMsTotal: 0,
+  pollLatencyMsLast: 0,
+  rpcErrors: 0,
+  eventsStored: 0,
+  gapsDetected: 0,
+}
+
+async function rpcCall(rpcUrl, method, params, counters = metrics) {
+  let response
+  try {
+    response = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+    })
+  } catch (err) {
+    counters.rpcErrors += 1
+    throw err
+  }
+  if (!response.ok) {
+    counters.rpcErrors += 1
+    throw new Error(`RPC HTTP ${response.status}`)
+  }
   const json = await response.json()
   if (json.error) {
+    counters.rpcErrors += 1
     const err = new Error(`RPC error ${json.error.code}: ${json.error.message}`)
     err.rpcCode = json.error.code
     throw err
@@ -23,6 +43,8 @@ async function rpcCall(rpcUrl, method, params) {
 
 function normalize(raw, contractId) {
   const topic = Array.isArray(raw.topic) ? raw.topic : []
+  const valueXdr = raw.value?.xdr ?? raw.value ?? null
+  const fields = decodeValueFields(valueXdr)
   return {
     id: raw.id ?? raw.pagingToken,
     ledger: raw.ledger,
@@ -31,9 +53,39 @@ function normalize(raw, contractId) {
     contractId: raw.contractId ?? contractId,
     eventType: topic[0] ? decodeSymbol(topic[0]) : null,
     agreementId: topic[1] ? decodeBytesHex(topic[1]) : null,
+    milestoneId: fields.milestoneId,
+    amount: fields.amount,
     topic,
-    valueXdr: raw.value?.xdr ?? raw.value ?? null,
+    valueXdr,
   }
+}
+
+/**
+ * Fetches and normalizes every event for `contractId` between `fromLedger`
+ * and `toLedger` (inclusive), paging through `getEvents`. Shared by the live
+ * ingester and the backfill tool.
+ */
+export async function fetchRange({ rpcUrl, contractId, fromLedger, toLedger, counters = metrics, log = console }) {
+  const filters = [{ type: 'contract', contractIds: [contractId] }]
+  const events = []
+  let cursor = null
+  for (;;) {
+    const params = cursor
+      ? { filters, pagination: { cursor, limit: PAGE_LIMIT } }
+      : { startLedger: fromLedger, filters, pagination: { limit: PAGE_LIMIT } }
+    const result = await rpcCall(rpcUrl, 'getEvents', params, counters)
+    const page = result?.events ?? []
+    for (const raw of page) {
+      if (raw.ledger != null && raw.ledger > toLedger) return events
+      events.push(normalize(raw, contractId))
+    }
+    const last = page[page.length - 1]
+    cursor = result?.cursor ?? last?.id ?? last?.pagingToken ?? null
+    if (page.length < PAGE_LIMIT || !cursor) break
+    if (result?.latestLedger != null && result.latestLedger > toLedger && page.length === 0) break
+  }
+  if (log && events.length === 0) log.warn?.(`[indexer] no events found in ledger range ${fromLedger}..${toLedger}`)
+  return events
 }
 
 /** The event as the frontend expects it — the RPC `getEvents` shape. */
@@ -60,13 +112,14 @@ export function toRpcEvent(e) {
  *     from this node and must be backfilled from another source.
  */
 export class Ingester extends EventEmitter {
-  constructor({ store, rpcUrl, contractId, pollIntervalMs, log = console }) {
+  constructor({ store, rpcUrl, contractId, pollIntervalMs, log = console, counters = metrics }) {
     super()
     this.store = store
     this.rpcUrl = rpcUrl
     this.contractId = contractId
     this.pollIntervalMs = pollIntervalMs
     this.log = log
+    this.counters = counters
     this.timer = null
     this.stopped = false
     this.rpcLatestLedger = null
@@ -92,6 +145,7 @@ export class Ingester extends EventEmitter {
     // Events stored but not yet broadcast. Emitted after each page so a
     // mid-cycle failure never drops events that already reached the store.
     let pending = []
+    const startedAt = Date.now()
     try {
       // Drain every available page so a long outage catches up in one cycle.
       for (;;) {
@@ -99,6 +153,7 @@ export class Ingester extends EventEmitter {
         const normalized = page.events.map((raw) => normalize(raw, this.contractId))
         const inserted = this.store.insertMany(normalized)
         if (inserted.length > 0) {
+          this.counters.eventsStored += inserted.length
           pending = pending.concat(inserted)
           this.emit('events', inserted)
         }
@@ -119,6 +174,11 @@ export class Ingester extends EventEmitter {
       this.lastError = err instanceof Error ? err.message : String(err)
       this.log.error('[indexer] poll failed:', this.lastError)
       if (pending.length > 0) this.emit('events', pending)
+    } finally {
+      const elapsed = Date.now() - startedAt
+      this.counters.polls += 1
+      this.counters.pollLatencyMsLast = elapsed
+      this.counters.pollLatencyMsTotal += elapsed
     }
   }
 
@@ -131,16 +191,17 @@ export class Ingester extends EventEmitter {
         const result = await rpcCall(this.rpcUrl, 'getEvents', {
           filters,
           pagination: { cursor, limit: PAGE_LIMIT },
-        })
+        }, this.counters)
         return this.pageFrom(result)
       } catch (err) {
         // A cursor older than the node's retention window is rejected with
         // -32600 (invalid request). Restart from the oldest ledger the node
         // still has and record the gap rather than stalling forever.
         if (err.rpcCode !== -32600) throw err
-        const { oldestLedger } = await rpcCall(this.rpcUrl, 'getHealth')
+        const { oldestLedger } = await rpcCall(this.rpcUrl, 'getHealth', undefined, this.counters)
         this.log.warn(`[indexer] cursor ${cursor} is outside RPC retention; resuming at ledger ${oldestLedger}`)
         const gap = { cursor, resumedAtLedger: oldestLedger, detectedAt: new Date().toISOString() }
+        this.counters.gapsDetected += 1
         this.emit('gap', gap)
         this.store.setMeta('last_gap', JSON.stringify(gap))
         return this.firstPage(filters, oldestLedger)
@@ -150,7 +211,7 @@ export class Ingester extends EventEmitter {
     const configured = this.store.getMeta('start_ledger')
     const startLedger = configured
       ? Number(configured)
-      : (await rpcCall(this.rpcUrl, 'getHealth')).oldestLedger
+      : (await rpcCall(this.rpcUrl, 'getHealth', undefined, this.counters)).oldestLedger
     return this.firstPage(filters, startLedger)
   }
 
@@ -159,7 +220,7 @@ export class Ingester extends EventEmitter {
       startLedger,
       filters,
       pagination: { limit: PAGE_LIMIT },
-    })
+    }, this.counters)
     return this.pageFrom(result)
   }
 

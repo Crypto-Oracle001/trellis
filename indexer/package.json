@@ -6,6 +6,7 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
+    "backfill": "node src/backfill.js",
     "test": "node --test"
   },
   "engines": {

@@ -183,6 +183,84 @@ test('GET /stats returns store and ingester stats', async () => {
   }
 });
 
+test('GET /stats reports totalLockedAmount from decoded payloads', async () => {
+  const ctx = await startServer();
+  try {
+    ctx.store.append(
+      makeEvent({
+        id: 'e1',
+        agreementId: 'a1',
+        eventType: 'milestone_created',
+        data: { milestone_id: 'm1', amount: 1500 },
+      })
+    );
+    ctx.store.append(
+      makeEvent({
+        id: 'e2',
+        agreementId: 'a2',
+        eventType: 'milestone_created',
+        data: { milestone_id: 'm2', amount: 2500 },
+      })
+    );
+    ctx.store.append(makeEvent({ id: 'e3', agreementId: 'a3', eventType: 'created' }));
+
+    const res = await request(ctx.port, '/stats');
+    assert.equal(res.status, 200);
+    assert.ok(res.json);
+    assert.equal(res.json.totalEvents, 3);
+    assert.equal(res.json.totalLockedAmount, 4000);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('GET /metrics returns Prometheus text format with counters', async () => {
+  const ctx = await startServer();
+  try {
+    ctx.store.append(makeEvent({ id: 'e1', agreementId: 'a1' }));
+
+    const res = await request(ctx.port, '/metrics');
+    assert.equal(res.status, 200);
+    assert.match(res.headers['content-type'] || '', /text\/plain/);
+
+    const body = res.body;
+    assert.match(body, /^# HELP /m, 'expected Prometheus HELP lines');
+    assert.match(body, /^# TYPE /m, 'expected Prometheus TYPE lines');
+
+    const expectedMetrics = [
+      'indexer_poll_latency_seconds',
+      'indexer_rpc_errors_total',
+      'indexer_events_stored_total',
+      'indexer_connected_clients',
+    ];
+    for (const metric of expectedMetrics) {
+      assert.ok(body.includes(metric), `expected /metrics to include ${metric}`);
+    }
+
+    assert.match(body, /indexer_events_stored_total\s+1\b/);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('GET /metrics tracks connected SSE clients', async () => {
+  const ctx = await startServer();
+  try {
+    const { req, res } = await openSse(ctx.port, '/stream/events');
+    assert.equal(res.statusCode, 200);
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const metrics = await request(ctx.port, '/metrics');
+    assert.equal(metrics.status, 200);
+    assert.match(metrics.body, /indexer_connected_clients\s+1\b/);
+
+    req.destroy();
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('GET /stream/events opens an SSE stream and sends events', async () => {
   const ctx = await startServer();
   try {
