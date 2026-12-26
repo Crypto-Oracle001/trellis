@@ -76,18 +76,57 @@ export function openIndexerStream(
   }
 }
 
-/** Fetches stored history for one agreement from the indexer's query API. */
+/** Shape of a single page returned by the indexer's `/events` query API. */
+interface IndexedEventsPage {
+  events?: unknown[]
+  /** Opaque cursor to pass back to fetch the next page, if more history exists. */
+  cursor?: string | null
+  /** Alternative cursor field used by some indexer builds. */
+  nextCursor?: string | null
+  /** Ledger-based cursor used by some indexer builds. */
+  beforeLedger?: number | string | null
+}
+
+/** Hard cap on pages fetched, as a last-resort guard against runaway paging. */
+const MAX_EVENT_PAGES = 1_000
+
+/**
+ * Fetches stored history for one agreement from the indexer's query API,
+ * following the paging cursor until the indexer reports no more pages.
+ */
 export async function fetchIndexedEvents(
   agreementId: string,
   signal: AbortSignal,
 ): Promise<unknown[]> {
   const baseUrl = getIndexerUrl()
   if (!baseUrl) throw new Error('VITE_INDEXER_URL is not set')
-  const response = await fetch(
-    `${baseUrl}/events?agreementId=${encodeURIComponent(agreementId)}`,
-    { signal },
-  )
-  if (!response.ok) throw new Error(`Indexer HTTP ${response.status}`)
-  const json = (await response.json()) as { events?: unknown[] }
-  return json.events ?? []
+
+  const allEvents: unknown[] = []
+  const seenCursors = new Set<string>()
+  let cursor: string | null = null
+
+  for (let page = 0; page < MAX_EVENT_PAGES; page++) {
+    if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+
+    const params = new URLSearchParams({ agreementId })
+    if (cursor !== null) params.set('cursor', cursor)
+
+    const response = await fetch(`${baseUrl}/events?${params.toString()}`, { signal })
+    if (!response.ok) throw new Error(`Indexer HTTP ${response.status}`)
+
+    const json = (await response.json()) as IndexedEventsPage
+    const events = json.events ?? []
+    allEvents.push(...events)
+
+    const nextCursor =
+      json.cursor ?? json.nextCursor ?? (json.beforeLedger != null ? String(json.beforeLedger) : null)
+
+    // Stop when the indexer signals the end of history, returns an empty page,
+    // or repeats a cursor we have already followed (guards against loops).
+    if (!nextCursor || events.length === 0 || seenCursors.has(nextCursor)) break
+    seenCursors.add(nextCursor)
+    cursor = nextCursor
+  }
+
+  return allEvents
 }

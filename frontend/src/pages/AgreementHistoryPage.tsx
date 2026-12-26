@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useToastActions } from '../hooks/useToast'
 import { formatRelativeTime, truncateAgreementId } from '../lib/format'
 import {
   clearHistory,
+  exportHistoryJson,
   getHistory,
+  importHistory,
+  parseHistoryJson,
   removeFromHistory,
   type AgreementRole,
   type HistoryEntry,
@@ -40,6 +43,32 @@ function AgreementHistoryPage() {
     toast.info({ title: 'History cleared' })
   }, [toast])
 
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const handleExport = useCallback(() => {
+    const blob = new Blob([exportHistoryJson()], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'trellis-agreement-history.json'
+    link.click()
+    URL.revokeObjectURL(url)
+    toast.info({ title: 'History exported' })
+  }, [toast])
+
+  const handleImportFile = useCallback(
+    async (file: File) => {
+      const parsed = parseHistoryJson(await file.text())
+      if (parsed === null) {
+        toast.error({ title: 'Import failed', message: 'File is not a valid history JSON array.' })
+        return
+      }
+      setEntries(importHistory(parsed))
+      toast.info({ title: `Imported ${parsed.length} ${parsed.length === 1 ? 'entry' : 'entries'}` })
+    },
+    [toast],
+  )
+
   return (
     <main className="px-6 pt-16 pb-32 max-w-3xl mx-auto">
       <div className="flex items-start justify-between gap-4">
@@ -48,6 +77,35 @@ function AgreementHistoryPage() {
           <p className="mt-2 text-gray-400 dark:text-gray-400 light:text-gray-600">
             Agreements you've recently viewed or created, stored on this device.
           </p>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={entries.length === 0}
+            className="min-h-[44px] rounded-lg border border-navy-700 px-4 text-sm text-gray-400 transition-colors hover:border-cyan-400/40 hover:text-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Export
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="min-h-[44px] rounded-lg border border-navy-700 px-4 text-sm text-gray-400 transition-colors hover:border-cyan-400/40 hover:text-cyan-400"
+          >
+            Import
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (file) void handleImportFile(file)
+            }}
+          />
         </div>
 
         {entries.length > 0 &&

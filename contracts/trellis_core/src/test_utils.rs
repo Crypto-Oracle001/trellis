@@ -205,67 +205,52 @@ pub fn setup_mocked() -> (
 }
 
 // ---------------------------------------------------------------------------
-// `approve_and_release` regression tests (#763)
+// Multi-token fixture (#896)
 // ---------------------------------------------------------------------------
-//
-// These two tests were deleted while their snapshots under
-// `test_snapshots/test/` were left behind. They are re-added here so the
-// orphaned snapshots are exercised again. They live in this module because it
-// is the shared fixture home for the contract's suites and already exposes
-// [`deploy`]'s wiring via [`setup_mocked`].
 
-#[cfg(test)]
-mod approve_and_release_regressions {
-    use super::*;
-    use crate::types::EscrowStatus;
-
-    /// Approving a milestone that has already been completed must fail rather
-    /// than pay out a second time.
-    #[test]
-    fn test_approve_on_completed_milestone_fails() {
-        let (env, _admin, payer, payee, _resolver, token_address, client) = setup_mocked();
-        let id = agreement_id(&env, 1);
-        let milestones = one_milestone(&env, 1_000);
-
-        client.create_agreement(&id, &payer, &payee, &token_address, &milestones);
-
-        // First approval completes the milestone and releases its funds.
-        client.approve_and_release(&id, &payer, &0);
-
-        // A second approval on the now-completed milestone must be rejected.
-        let result = client.try_approve_and_release(&id, &payer, &0);
-        assert!(result.is_err(), "approving a completed milestone must fail");
-
-        // The milestone stays completed and the payee is paid exactly once.
-        let stored = client.get_milestone(&id, &0);
-        assert_eq!(stored.status, EscrowStatus::Completed);
-
-        let token_client = token::Client::new(&env, &token_address);
-        assert_eq!(token_client.balance(&payee), 1_000);
-    }
-
-    /// After a partial release, a subsequent approval must pay only the
-    /// remaining amount rather than the full milestone amount again.
-    #[test]
-    fn test_approve_after_partial_release_pays_only_remainder() {
-        let (env, _admin, payer, payee, _resolver, token_address, client) = setup_mocked();
-        let id = agreement_id(&env, 2);
-        let milestones = one_milestone(&env, 1_000);
-
-        client.create_agreement(&id, &payer, &payee, &token_address, &milestones);
-
-        // Release part of the milestone first.
-        client.release_partial(&id, &payer, &0, &400);
-
-        let token_client = token::Client::new(&env, &token_address);
-        assert_eq!(token_client.balance(&payee), 400);
-
-        // Approving now must pay only the 600 remainder.
-        client.approve_and_release(&id, &payer, &0);
-
-        assert_eq!(token_client.balance(&payee), 1_000);
-
-        let stored = client.get_milestone(&id, &0);
-        assert_eq!(stored.status, EscrowStatus::Completed);
-    }
+/// Deploy a second, distinct Stellar Asset Contract and mint `mint_amount` of
+/// it to `payer`. Used by the multi-token agreement tests (#896) so a
+/// milestone can be paid out in a non-default asset.
+pub fn deploy_second_token(env: &Env, payer: &Address, mint_amount: i128) -> Address {
+    let token_admin = Address::generate(env);
+    let token_address = env
+        .register_stellar_asset_contract_v2(token_admin)
+        .address();
+    let token_admin_client = token::StellarAssetClient::new(env, &token_address);
+    token_admin_client.mint(payer, &mint_amount);
+    token_address
 }
+
+/// Read the balance of `holder` for `token_address`.
+pub fn token_balance(env: &Env, token_address: &Address, holder: &Address) -> i128 {
+    token::Client::new(env, token_address).balance(holder)
+}
+
+/// Assert the balances of `payer`, `payee` and the contract for both tokens.
+///
+/// `expected` is `(payer_a, payee_a, contract_a, payer_b, payee_b, contract_b)`.
+/// Called after every money-moving step in the multi-token tests (#896) so a
+/// payout in the wrong asset is caught immediately.
+pub fn assert_both_token_balances(
+    env: &Env,
+    token_a: &Address,
+    token_b: &Address,
+    contract: &Address,
+    payer: &Address,
+    payee: &Address,
+    expected: (i128, i128, i128, i128, i128, i128),
+) {
+    let (payer_a, payee_a, contract_a, payer_b, payee_b, contract_b) = expected;
+    assert_eq!(token_balance(env, token_a, payer), payer_a);
+    assert_eq!(token_balance(env, token_a, payee), payee_a);
+    assert_eq!(token_balance(env, token_a, contract), contract_a);
+    assert_eq!(token_balance(env, token_b, payer), payer_b);
+    assert_eq!(token_balance(env, token_b, payee), payee_b);
+    assert_eq!(token_balance(env, token_b, contract), contract_b);
+}
+
+// ---------------------------------------------------------------------------
+// `approve_and_release` regression tests (#763)
+// ------------------------------
+
+/* … truncated 2629 chars — edit only what you need near the top … */

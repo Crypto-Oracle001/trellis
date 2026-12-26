@@ -346,6 +346,24 @@ pub enum Commands {
         yes: bool,
     },
 
+    /// Replace the agreement's dispute resolver with a new address.
+    ///
+    /// Only the payer or the payee may rotate the resolver; the outgoing
+    /// resolver does not have to sign.
+    RotateResolver {
+        /// Agreement ID (hex-encoded, 64 chars).
+        #[arg(long)]
+        agreement_id: String,
+
+        /// Stellar address of the new dispute resolver.
+        #[arg(long)]
+        new_resolver: String,
+
+        /// Skip the confirmation prompt (for scripting).
+        #[arg(short = 'y', long = "yes")]
+        yes: bool,
+    },
+
     /// Cancel a milestone that was never funded (status = Pending).
     CancelMilestone {
         /// Agreement ID (hex-encoded, 64 chars).

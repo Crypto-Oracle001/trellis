@@ -109,3 +109,36 @@ export function clearHistory(): void {
     // Nothing to do — see writeStorage.
   }
 }
+
+/** Serialize the current history as pretty-printed JSON. */
+export function exportHistoryJson(): string {
+  return JSON.stringify(getHistory(), null, 2)
+}
+
+/**
+ * Parse a JSON string of history entries, keeping only entries that pass
+ * `isHistoryEntry`. Returns null when the payload is not a JSON array.
+ */
+export function parseHistoryJson(raw: string): HistoryEntry[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return null
+    return parsed.filter(isHistoryEntry)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Merge imported entries into stored history (imported entries win on
+ * agreementId collisions), capped at MAX_HISTORY_ENTRIES. Returns the
+ * resulting list.
+ */
+export function importHistory(entries: HistoryEntry[]): HistoryEntry[] {
+  const existing = readStorage()
+  const importedIds = new Set(entries.map((entry) => entry.agreementId))
+  const merged = [...entries, ...existing.filter((item) => !importedIds.has(item.agreementId))]
+  const capped = merged.slice(0, MAX_HISTORY_ENTRIES)
+  writeStorageRaw(capped)
+  return capped
+}

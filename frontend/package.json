@@ -12,7 +12,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "size": "node scripts/check-bundle-size.mjs"
   },
   "dependencies": {
     "@stellar/freighter-api": "^6.0.1",

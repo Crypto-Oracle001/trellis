@@ -344,4 +344,84 @@ describe('fetchIndexedEvents', () => {
 
     await expect(promise).rejects.toThrow()
   })
+
+  it('follows the paging cursor until it is exhausted and returns the full history', async () => {
+    mockGetIndexerUrl.mockReturnValue('http://indexer.local')
+    const agreementId = 'abc123'
+    const page1 = [{ id: 1 }, { id: 2 }]
+    const page2 = [{ id: 3 }, { id: 4 }]
+    const page3 = [{ id: 5 }]
+    const requestedCursors: Array<string | null> = []
+
+    server.use(
+      http.get('http://indexer.local/events', ({ request }) => {
+        const url = new URL(request.url)
+        expect(url.searchParams.get('agreementId')).toBe(agreementId)
+        const cursor = url.searchParams.get('cursor')
+        requestedCursors.push(cursor)
+
+        if (cursor === null) {
+          return HttpResponse.json({ events: page1, cursor: 'page-2' })
+        }
+        if (cursor === 'page-2') {
+          return HttpResponse.json({ events: page2, cursor: 'page-3' })
+        }
+        if (cursor === 'page-3') {
+          return HttpResponse.json({ events: page3 })
+        }
+        return HttpResponse.json({ events: [] })
+      }),
+    )
+
+    const controller = new AbortController()
+    const result = await fetchIndexedEvents(agreementId, controller.signal)
+
+    expect(result).toEqual([...page1, ...page2, ...page3])
+    expect(requestedCursors).toEqual([null, 'page-2', 'page-3'])
+  })
+
+  it('returns a single page when no cursor is present', async () => {
+    mockGetIndexerUrl.mockReturnValue('http://indexer.local')
+    const mockEvents = [{ id: 1 }, { id: 2 }]
+    let requestCount = 0
+
+    server.use(
+      http.get('http://indexer.local/events', () => {
+        requestCount += 1
+        return HttpResponse.json({ events: mockEvents })
+      }),
+    )
+
+    const controller = new AbortController()
+    const result = await fetchIndexedEvents('abc123', controller.signal)
+
+    expect(result).toEqual(mockEvents)
+    expect(requestCount).toBe(1)
+  })
+
+  it('stops paging when the abort signal fires between pages', async () => {
+    mockGetIndexerUrl.mockReturnValue('http://indexer.local')
+    const controller = new AbortController()
+    let requestCount = 0
+
+    server.use(
+      http.get('http://indexer.local/events', async ({ request }) => {
+        requestCount += 1
+        const url = new URL(request.url)
+        if (url.searchParams.get('cursor') === null) {
+          return HttpResponse.json({ events: [{ id: 1 }], cursor: 'page-2' })
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        return HttpResponse.json({ events: [{ id: 2 }] })
+      }),
+    )
+
+    const promise = fetchIndexedEvents('abc123', controller.signal)
+    // Abort once the first page has been requested
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    controller.abort()
+
+    await expect(promise).rejects.toThrow()
+    expect(requestCount).toBeLessThanOrEqual(2)
+  })
 })

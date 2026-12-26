@@ -31,7 +31,7 @@ use soroban_sdk::{symbol_short, Address, BytesN, Env, String};
 //  11. "trls_ddln"  ( 9 chars) → symbol_short! — deadline_set       (abbreviated)
 //  12. "trls_expd"  ( 9 chars) → symbol_short! — milestone_expired  (abbreviated)
 //  13. "trls_rrot"  ( 9 chars) → symbol_short! — resolver_rotated   (abbreviated)
-//  14. "trls_dclr"  ( 9 chars) → symbol_short! — deadline_cleared   (abbreviated)
+//  14. "trls_upgr"  ( 9 chars) → symbol_short! — contract_upgraded  (abbreviated)
 //
 // All abbreviations follow the pattern: drop the vowels from the root word
 // while keeping enough consonants to be unambiguous.  They are intentional
@@ -52,7 +52,7 @@ use soroban_sdk::{symbol_short, Address, BytesN, Env, String};
 //  12. "trls_ddln" → (milestone_id: u32, deadline: u64)
 //  13. "trls_expd" → (milestone_id: u32, refunded_amount: i128, caller: Address)
 //  14. "trls_rrot" → (old_resolver: Address, new_resolver: Address)
-//  15. "trls_dclr" → (milestone_id: u32)
+//  15. "trls_upgr" → (admin: Address, new_wasm_hash: BytesN<32>)
 //
 // `amount` semantics: on "released", "disputed" and "resolved" it is the
 // amount still held in escrow for the milestone at the time of the call —

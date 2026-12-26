@@ -2,7 +2,7 @@
 #
 # Every developer machine and CI runner resolves the exact same compiler
 # version.  To upgrade, change `channel` to the desired stable release
-# (e.g. "1.87.0") and open a PR — Dependabot will keep this up to date
+# (e.g. "1.89.0") and open a PR — Dependabot will keep this up to date
 # via the `rust-toolchain` ecosystem entry in .github/dependabot.yml.
 #
 # Refs:
@@ -10,6 +10,6 @@
 #   https://doc.rust-lang.org/cargo/reference/toolchain-file.html
 
 [toolchain]
-channel  = "1.86.0"
+channel  = "1.88.0"
 targets  = ["wasm32-unknown-unknown"]
 components = ["rustfmt", "clippy"]

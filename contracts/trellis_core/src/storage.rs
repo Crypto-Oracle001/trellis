@@ -34,28 +34,34 @@ pub enum DataKey {
     /// the deadline they care about instead of deserialising a whole-agreement
     /// `Map<u32, u64>` whose cost grew with milestone count.
     Deadline(BytesN<32>, u32),
+    /// Persistent storage key for the ledger timestamp at which a milestone's
+    /// dispute was raised, addressed by the agreement ID and the milestone's
+    /// index within it.
+    ///
+    /// Recorded when a milestone enters `Disputed` (#898) so the contract has a
+    /// durable record of when the resolver stopped being able to settle it. It
+    /// lives beside the milestone rather than on [`crate::types::Milestone`] so
+    /// the `get_agreement` / `get_milestone` return types stay unchanged for
+    /// existing callers, mirroring [`DataKey::Deadline`].
+    DisputeRaisedAt(BytesN<32>, u32),
     /// Persistent storage key for the index of agreement IDs in which the
     /// given address is the *payer*.
     ///
-    /// The value is a `Vec<BytesN<32>>` appended to on every `init`. It backs
-    /// the read-only `get_agreements_for` entrypoint so callers can enumerate
-    /// "all agreements where I am payer" from contract state alone, instead of
-    /// relying on client-side `localStorage` history (#458).
-    ///
-    /// # Storage growth
-    /// One entry per distinct payer address, whose size grows linearly with
-    /// the number of agreements that address has created. An address involved
-    /// in many agreements therefore pays rent proportional to that count, and
-    /// every `init` rewrites the whole vector (an O(n) write for that payer).
-    /// This is acceptable for the expected per-address agreement counts; if a
-    /// single address ever accumulates thousands of agreements, a paged or
-    /// bucketed index would be needed. The entry's TTL is renewed on every
-    /// append, so an active payer's index never expires.
-    PayerAgreements(Address),
-    /// Persistent storage key for the index of agreement IDs in which the
-    /// given address is the *payee*. Mirrors [`DataKey::PayerAgreements`],
-    /// including its storage-growth characteristics.
-    PayeeAgreements(Address),
+    /// Storing one entry per index keeps `init` O(1): appending an agreement
+    /// writes a single new entry instead of rewriting a whole `Vec` whose cost
+    /// grew with the number of agreements the payer had created.
+    PayerAgreement(Address, u32),
+    /// Persistent storage key for the number of agreements in which the given
+    /// address is the *payer*. Pairs with [`DataKey::PayerAgreement`] to back
+    /// the paged `get_agreements_for` view and `get_agreement_count` (#894).
+    PayerAgreementCount(Address),
+    /// Persistent storage key for one agreement ID in which the given address
+    /// is the *payee*, addressed by the payee and the agreement's index within
+    /// that payee's list (#894). Mirrors [`DataKey::PayerAgreement`].
+    PayeeAgreement(Address, u32),
+    /// Persistent storage key for the number of agreements in which the given
+    /// address is the *payee*. Mirrors [`DataKey::PayerAgreementCount`].
+    PayeeAgreementCount(Address),
     /// Instance storage key for the contract admin address, set once at
     /// deployment. Gates privileged entrypoints such as the WASM upgrade
     /// (#459). Absent until an admin is configured.
@@ -97,6 +103,11 @@ pub const LEDGER_BUMP: u32 = DAY_IN_LEDGERS * 30;
 /// single-milestone transition only re-extends the one entry it wrote (#401).
 pub const LEDGER_THRESHOLD: u32 = DAY_IN_LEDGERS * 15;
 
+/// Maximum number of agreement IDs returned by a single `get_agreements_for`
+/// page (#894). Callers requesting more are clamped to this value so a single
+/// view call can never be forced to read an unbounded number of entries.
+pub const MAX_AGREEMENTS_PAGE: u32 = 50;
+
 // ---------------------------------------------------------------------------
 // Storage helpers — the only place in the codebase that touches
 // env.storage().persistent().  All other modules go through these functions.
@@ -130,7 +141,114 @@ fn bump_agreement_ttls(env: &Env, id: &BytesN<32>, milestone_count: u32) {
     for milestone_id in 0..milestone_count {
         bump_ttl(env, &DataKey::Milestone(id.clone(), milestone_id));
         bump_ttl(env, &DataKey::Deadline(id.clone(), milestone_id));
+        bump_ttl(env, &DataKey::DisputeRaisedAt(id.clone(), milestone_id));
     }
+}
+
+/// Append `id` to the payer's agreement index, writing a single new entry and
+/// bumping the per-address count. Cost is O(1) regardless of how many
+/// agreements the payer already has (#894).
+fn append_payer_agreement(env: &Env, payer: &Address, id: &BytesN<32>) {
+    let count_key = DataKey::PayerAgreementCount(payer.clone());
+    let count: u32 = env
+        .storage()
+        .persistent()
+        .get(&count_key)
+        .unwrap_or(0);
+
+    let entry_key = DataKey::PayerAgreement(payer.clone(), count);
+    env.storage().persistent().set(&entry_key, id);
+    bump_ttl(env, &entry_key);
+
+    env.storage().persistent().set(&count_key, &(count + 1));
+    bump_ttl(env, &count_key);
+}
+
+/// Append `id` to the payee's agreement index. Mirrors
+/// [`append_payer_agreement`] and is likewise O(1) (#894).
+fn append_payee_agreement(env: &Env, payee: &Address, id: &BytesN<32>) {
+    let count_key = DataKey::PayeeAgreementCount(payee.clone());
+    let count: u32 = env
+        .storage()
+        .persistent()
+        .get(&count_key)
+        .unwrap_or(0);
+
+    let entry_key = DataKey::PayeeAgreement(payee.clone(), count);
+    env.storage().persistent().set(&entry_key, id);
+    bump_ttl(env, &entry_key);
+
+    env.storage().persistent().set(&count_key, &(count + 1));
+    bump_ttl(env, &count_key);
+}
+
+/// Number of agreements in which `address` is the payer (#894).
+pub fn get_payer_agreement_count(env: &Env, address: &Address) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::PayerAgreementCount(address.clone()))
+        .unwrap_or(0)
+}
+
+/// Number of agreements in which `address` is the payee (#894).
+pub fn get_payee_agreement_count(env: &Env, address: &Address) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::PayeeAgreementCount(address.clone()))
+        .unwrap_or(0)
+}
+
+/// Return one page of agreement IDs for `address`, covering both the payer and
+/// payee indexes (#894).
+///
+/// `start` is the zero-based offset into the combined list (payer agreements
+/// first, then payee agreements) and `limit` is clamped to
+/// [`MAX_AGREEMENTS_PAGE`]. Out-of-range pages return an empty vector.
+pub fn get_agreements_for(
+    env: &Env,
+    address: &Address,
+    start: u32,
+    limit: u32,
+) -> Vec<BytesN<32>> {
+    let limit = if limit > MAX_AGREEMENTS_PAGE {
+        MAX_AGREEMENTS_PAGE
+    } else {
+        limit
+    };
+
+    let mut result = Vec::new(env);
+    if limit == 0 {
+        return result;
+    }
+
+    let payer_count = get_payer_agreement_count(env, address);
+    let payee_count = get_payee_agreement_count(env, address);
+    let total = payer_count + payee_count;
+
+    if start >= total {
+        return result;
+    }
+
+    let end = core::cmp::min(start.saturating_add(limit), total);
+    let mut index = start;
+    while index < end {
+        let id = if index < payer_count {
+            env.storage()
+                .persistent()
+                .get(&DataKey::PayerAgreement(address.clone(), index))
+        } else {
+            env.storage()
+                .persistent()
+                .get(&DataKey::PayeeAgreement(address.clone(), index - payer_count))
+        };
+
+        if let Some(id) = id {
+            result.push_back(id);
+        }
+        index += 1;
+    }
+
+    result
 }
 
 /// Persist a freshly-initialised [`Agreement`] as one header entry plus one
@@ -160,111 +278,4 @@ pub fn write_agreement(
         token: agreement.token.clone(),
         dispute_resolver: agreement.dispute_resolver.clone(),
         total_amount: agreement.total_amount,
-        milestone_count: agreement.milestones.len(),
-        released_amounts: agreement.released_amounts.clone(),
-        open_milestones: agreement.milestones.len(),
-        refunded_milestones: 0,
-    };
-
-    let header_key = DataKey::Agreement(id.clone());
-    env.storage().persistent().set(&header_key, &header);
-    bump_ttl(env, &header_key);
-
-    for milestone_id in 0..header.milestone_count {
-        let milestone = agreement
-            .milestones
-            .get(milestone_id)
-            .ok_or(TrellisError::InvalidMilestone)?;
-
-        write_milestone(env, id, milestone_id, &milestone)?;
-    }
-
-    Ok(())
-}
-
-/// Persist one milestone of agreement `id` and renew its TTL.
-///
-/// This is the single write path for milestone state, so every transition
-/// (`lock_funds`, `submit_work`, `approve_milestone`, …) rewrites exactly one
-/// ledger entry regardless of how many milestones the agreement has.
-pub fn write_milestone(
-    env: &Env,
-    id: &BytesN<32>,
-    milestone_id: u32,
-    milestone: &Milestone,
-) -> Result<(), TrellisError> {
-    let key = DataKey::Milestone(id.clone(), milestone_id);
-    env.storage().persistent().set(&key, milestone);
-    bump_ttl(env, &key);
-    Ok(())
-}
-
-/// Read one milestone of agreement `id`.
-///
-/// Returns [`TrellisError::MilestoneNotFound`] if the entry is absent.
-pub fn read_milestone(
-    env: &Env,
-    id: &BytesN<32>,
-    milestone_id: u32,
-) -> Result<Milestone, TrellisError> {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Milestone(id.clone(), milestone_id))
-        .ok_or(TrellisError::MilestoneNotFound)
-}
-
-/// Persist the deadline for one milestone of agreement `id` and renew its TTL.
-///
-/// Storing one entry per milestone (#757) keeps this an O(1) write: callers
-/// never load or rewrite the deadlines of other milestones.
-pub fn write_deadline(env: &Env, id: &BytesN<32>, milestone_id: u32, deadline: u64) {
-    let key = DataKey::Deadline(id.clone(), milestone_id);
-    env.storage().persistent().set(&key, &deadline);
-    bump_ttl(env, &key);
-}
-
-/// Read the deadline for one milestone of agreement `id`.
-///
-/// Returns `None` if no deadline was recorded for that milestone.
-pub fn read_deadline(env: &Env, id: &BytesN<32>, milestone_id: u32) -> Option<u64> {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Deadline(id.clone(), milestone_id))
-}
-
-// ---------------------------------------------------------------------------
-// Admin storage helpers (#883)
-//
-// The admin and pending-admin addresses are contract-wide singletons, so they
-// live in instance storage rather than persistent storage. Instance entries
-// share the contract instance's TTL and are always loaded with the contract,
-// which is exactly what privileged entrypoints like `upgrade` need.
-// ---------------------------------------------------------------------------
-
-/// Persist the contract admin address in instance storage.
-pub fn write_admin(env: &Env, admin: &Address) {
-    env.storage().instance().set(&DataKey::Admin, admin);
-}
-
-/// Read the contract admin address from instance storage.
-///
-/// Returns `None` when no admin has been configured, so callers such as
-/// `upgrade` can map a missing admin to [`TrellisError::Unauthorized`].
-pub fn read_admin(env: &Env) -> Option<Address> {
-    env.storage().instance().get(&DataKey::Admin)
-}
-
-/// Persist a proposed admin address awaiting acceptance in instance storage.
-pub fn write_pending_admin(env: &Env, admin: &Address) {
-    env.storage().instance().set(&DataKey::PendingAdmin, admin);
-}
-
-/// Read the proposed admin address, if any.
-pub fn read_pending_admin(env: &Env) -> Option<Address> {
-    env.storage().instance().get(&DataKey::PendingAdmin)
-}
-
-/// Remove any proposed admin address from instance storage.
-pub fn clear_pending_admin(env: &Env) {
-    env.storage().instance().remove(&DataKey::PendingAdmin);
-}
+        milestone_count: agreement.milestones.len()

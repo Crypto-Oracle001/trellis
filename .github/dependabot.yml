@@ -51,6 +51,16 @@ updates:
       - "dependencies"
       - "infrastructure"
 
+  # Bumps pinned images in docker-compose.yml (e.g. stellar/quickstart).
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "infrastructure"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import { ExplorerLink } from './ExplorerLink'
 import MilestoneActions from './MilestoneActions'
 import MilestoneAmount from './MilestoneAmount'
 import CopyButton from './CopyButton'
 import ProofLink from './ProofLink'
+import { useRotateResolver } from '../hooks/useMilestoneActions'
 import type { Agreement } from '../lib/soroban'
 
 interface AgreementDetailProps {
@@ -13,6 +15,27 @@ interface AgreementDetailProps {
 }
 
 export default function AgreementDetail({ agreement, onUpdate, totalAmount }: AgreementDetailProps) {
+  const [showRotateResolver, setShowRotateResolver] = useState(false)
+  const [newResolver, setNewResolver] = useState('')
+  const { rotateResolver, loading: rotating, error: rotateError, reset: resetRotate } = useRotateResolver()
+
+  const handleRotateResolver = async () => {
+    const trimmed = newResolver.trim()
+    if (!trimmed) return
+    const ok = await rotateResolver(agreement, trimmed)
+    if (ok) {
+      setNewResolver('')
+      setShowRotateResolver(false)
+      onUpdate?.()
+    }
+  }
+
+  const handleCancelRotate = () => {
+    setShowRotateResolver(false)
+    setNewResolver('')
+    resetRotate()
+  }
+
   return (
     <div className="space-y-6">
       {/* Agreement Header */}
@@ -23,7 +46,9 @@ export default function AgreementDetail({ agreement, onUpdate, totalAmount }: Ag
           <div className="flex items-center justify-between">
             <span className="text-gray-400 dark:text-gray-400 light:text-gray-600">Agreement ID</span>
             <div className="flex items-center gap-2">
-              <ExplorerLink type="contract" value={agreement.agreement_id} />
+              <span className="font-mono text-sm text-white dark:text-white light:text-gray-900">
+                {truncateAgreementId(agreement.agreement_id)}
+              </span>
               <CopyButton text={agreement.agreement_id} label="Copy agreement ID" />
             </div>
           </div>
@@ -49,8 +74,64 @@ export default function AgreementDetail({ agreement, onUpdate, totalAmount }: Ag
             <div className="flex items-center gap-2">
               <ExplorerLink type="account" value={agreement.dispute_resolver} />
               <CopyButton text={agreement.dispute_resolver} label="Copy resolver address" />
+              <button
+                type="button"
+                onClick={() => {
+                  resetRotate()
+                  setShowRotateResolver((prev) => !prev)
+                }}
+                className="px-2 py-1 rounded text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white"
+                data-testid="replace-resolver-button"
+              >
+                Replace resolver
+              </button>
             </div>
           </div>
+
+          {showRotateResolver && (
+            <div
+              className="rounded-lg border border-navy-700 dark:border-navy-700 light:border-gray-200 bg-navy-900/40 dark:bg-navy-900/40 light:bg-white p-4 space-y-3"
+              data-testid="replace-resolver-form"
+            >
+              <p className="text-sm text-gray-400 dark:text-gray-400 light:text-gray-600">
+                Enter the new resolver address. Both the payer and the payee must sign to rotate the resolver.
+              </p>
+              <input
+                type="text"
+                value={newResolver}
+                onChange={(e) => setNewResolver(e.target.value)}
+                placeholder="New resolver address"
+                aria-label="New resolver address"
+                disabled={rotating}
+                className="w-full rounded-md border border-navy-700 dark:border-navy-700 light:border-gray-300 bg-navy-900 dark:bg-navy-900 light:bg-white px-3 py-2 text-sm font-mono text-white dark:text-white light:text-gray-900"
+                data-testid="new-resolver-input"
+              />
+              {rotateError && (
+                <p className="text-sm text-red-400" role="alert" data-testid="replace-resolver-error">
+                  {rotateError}
+                </p>
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRotateResolver}
+                  disabled={rotating || !newResolver.trim()}
+                  className="px-3 py-1.5 rounded text-sm font-semibold bg-cyan-600 hover:bg-cyan-500 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                  data-testid="replace-resolver-submit"
+                >
+                  {rotating ? 'Collecting signatures…' : 'Collect signatures & replace'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCancelRotate}
+                  disabled={rotating}
+                  className="px-3 py-1.5 rounded text-sm font-semibold bg-gray-600 hover:bg-gray-500 text-white disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="flex items-center justify-between">
             <span className="text-gray-400 dark:text-gray-400 light:text-gray-600">Token</span>

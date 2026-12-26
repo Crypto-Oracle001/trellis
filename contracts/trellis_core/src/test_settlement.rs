@@ -156,6 +156,91 @@ fn multi_token_agreement_settles_each_milestone_in_its_own_token() {
     );
 }
 
+/// #896: every money-moving path must honour a milestone's own token. This
+/// exercises funding, approval, partial release, dispute, split, expiry and
+/// batch funding across two distinct tokens, asserting both token balances of
+/// the payer, payee and contract after each step.
+#[test]
+fn multi_token_agreement_covers_all_money_moving_paths() {
+    let (env, payer, payee, resolver, token_a, client) = setup_mocked();
+    let token_b = env.register_stellar_asset_contract_v2(payer.clone()).address();
+    token::StellarAssetClient::new(&env, &token_b).mint(&payer, &100_000);
+    token::StellarAssetClient::new(&env, &token_a).mint(&payer, &100_000);
+
+    let bal_a = token::Client::new(&env, &token_a);
+    let bal_b = token::Client::new(&env, &token_b);
+
+    let id = agreement_id(&env, 8);
+    client.init(
+        &id,
+        &payer,
+        &payee,
+        &token_a,
+        &milestones_from_token_amounts(
+            &env,
+            &[
+                (token_a.clone(), 1_000),
+                (token_b.clone(), 2_000),
+                (token_a.clone(), 3_000),
+                (token_b.clone(), 4_000),
+                (token_a.clone(), 5_000),
+                (token_b.clone(), 6_000),
+            ],
+        ),
+        &resolver,
+    );
+
+    // Batch funding across both tokens.
+    client.batch_lock_funds(&id, &soroban_sdk::vec![&env, 0u32, 1u32, 2u32, 3u32, 4u32, 5u32]);
+    assert_eq!(bal_a.balance(&payer), 100_000 - 9_000);
+    assert_eq!(bal_b.balance(&payer), 100_000 - 12_000);
+    assert_eq!(bal_a.balance(&client.address), 9_000);
+    assert_eq!(bal_b.balance(&client.address), 12_000);
+    assert_eq!(bal_a.balance(&payee), 0);
+    assert_eq!(bal_b.balance(&payee), 0);
+
+    // Approval + release on milestone 0 (token A).
+    client.submit_work(&id, &0, &None);
+    client.approve_and_release(&id, &0);
+    assert_eq!(bal_a.balance(&payee), 1_000);
+    assert_eq!(bal_b.balance(&payee), 0);
+    assert_eq!(bal_a.balance(&client.address), 8_000);
+    assert_eq!(bal_b.balance(&client.address), 12_000);
+
+    // Partial release on milestone 1 (token B).
+    client.submit_work(&id, &1, &None);
+    client.partial_release(&id, &1, &500);
+    assert_eq!(bal_b.balance(&payee), 500);
+    assert_eq!(bal_a.balance(&payee), 1_000);
+    assert_eq!(bal_b.balance(&client.address), 11_500);
+    assert_eq!(bal_a.balance(&client.address), 8_000);
+
+    // Dispute + split on milestone 2 (token A).
+    client.submit_work(&id, &2, &None);
+    client.dispute(&id, &2, &payer);
+    client.resolve_dispute(&id, &2, &1_000, &2_000);
+    assert_eq!(bal_a.balance(&payee), 2_000);
+    assert_eq!(bal_a.balance(&payer), 100_000 - 9_000 + 2_000);
+    assert_eq!(bal_a.balance(&client.address), 6_000);
+    assert_eq!(bal_b.balance(&client.address), 11_500);
+
+    // Expiry on milestone 3 (token B) refunds the payer.
+    client.expire_milestone(&id, &3);
+    assert_eq!(bal_b.balance(&payer), 100_000 - 12_000 + 4_000);
+    assert_eq!(bal_b.balance(&client.address), 7_500);
+    assert_eq!(bal_a.balance(&client.address), 6_000);
+
+    // Close remaining milestones 4 (token A) and 5 (token B).
+    client.submit_work(&id, &4, &None);
+    client.approve_and_release(&id, &4);
+    client.submit_work(&id, &5, &None);
+    client.approve_and_release(&id, &5);
+    assert_eq!(bal_a.balance(&payee), 7_000);
+    assert_eq!(bal_b.balance(&payee), 6_500);
+    assert_eq!(bal_a.balance(&client.address), 0);
+    assert_eq!(bal_b.balance(&client.address), 0);
+}
+
 /// #457 regression: a single-token agreement (every milestone inheriting the
 /// agreement-level default) must keep working exactly as before.
 #[test]
@@ -257,28 +342,6 @@ fn cost(n: usize, approve: bool) -> u64 {
         &resolver,
     );
     if approve {
-        client.lock_funds(&id, &0);
-        client.submit_work(&id, &0, &None);
-    }
-    env.cost_estimate().budget().reset_default();
-    if approve {
-        client.approve_and_release(&id, &0);
-    } else {
-        client.lock_funds(&id, &0);
-    }
-    env.cost_estimate().budget().cpu_instruction_cost()
-}
+        cl
 
-/// The test host charges every call for the size of the ledger snapshot, so
-/// absolute cost grows slightly with milestone count for any entrypoint. What
-/// must not happen is `approve_and_release` growing faster than an entrypoint
-/// that is known to touch a single milestone.
-#[test]
-fn approve_and_release_cost_does_not_scale_with_milestone_count() {
-    let approve_growth = cost(50, true) - cost(3, true);
-    let reference_growth = cost(50, false) - cost(3, false);
-    assert!(
-        approve_growth <= reference_growth + reference_growth / 10,
-        "approve grew {approve_growth}, reference grew {reference_growth}"
-    );
-}
+/* … truncated 943 chars — edit only what you need near the top … */

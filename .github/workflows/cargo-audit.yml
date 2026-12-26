@@ -19,7 +19,7 @@ jobs:
     env:
       # cargo-audit is installed as a binary and does not compile the
       # workspace, so run it under the latest stable rustc. Without this,
-      # rustup honours the rust-toolchain.toml pin (1.86), which current
+      # rustup honours the rust-toolchain.toml pin (1.88), which current
       # cargo-audit releases reject (they require rustc >= 1.88). Mirrors the
       # supply-chain job in contract-ci.yml.
       RUSTUP_TOOLCHAIN: stable

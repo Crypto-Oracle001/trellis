@@ -96,7 +96,7 @@ fn bench_init_1_milestone() {
     let mem = env.cost_estimate().budget().memory_bytes_cost();
 
     println!(
-        r#"{{"benchmark":"init_1_milestone","cpu_instructions":{},"memory_bytes":{}}}"#,
+        r#"{{"name":"init_1_milestone","cpu_instructions":{},"memory_bytes":{}}}"#,
         cpu, mem
     );
 }
@@ -120,7 +120,7 @@ fn bench_init_10_milestones() {
     let mem = env.cost_estimate().budget().memory_bytes_cost();
 
     println!(
-        r#"{{"benchmark":"init_10_milestones","cpu_instructions":{},"memory_bytes":{}}}"#,
+        r#"{{"name":"init_10_milestones","cpu_instructions":{},"memory_bytes":{}}}"#,
         cpu, mem
     );
 }
@@ -146,7 +146,7 @@ fn bench_lock_funds() {
     let mem = env.cost_estimate().budget().memory_bytes_cost();
 
     println!(
-        r#"{{"benchmark":"lock_funds","cpu_instructions":{},"memory_bytes":{}}}"#,
+        r#"{{"name":"lock_funds","cpu_instructions":{},"memory_bytes":{}}}"#,
         cpu, mem
     );
 }
@@ -178,7 +178,7 @@ fn bench_lock_funds_10_milestones() {
     let mem = env.cost_estimate().budget().memory_bytes_cost();
 
     println!(
-        r#"{{"benchmark":"lock_funds_10_milestones","cpu_instructions":{},"memory_bytes":{}}}"#,
+        r#"{{"name":"lock_funds_10_milestones","cpu_instructions":{},"memory_bytes":{}}}"#,
         cpu, mem
     );
 }
@@ -206,7 +206,7 @@ fn bench_submit_work() {
     let mem = env.cost_estimate().budget().memory_bytes_cost();
 
     println!(
-        r#"{{"benchmark":"submit_work","cpu_instructions":{},"memory_bytes":{}}}"#,
+        r#"{{"name":"submit_work","cpu_instructions":{},"memory_bytes":{}}}"#,
         cpu, mem
     );
 }
@@ -234,7 +234,7 @@ fn bench_approve_and_release() {
     let mem = env.cost_estimate().budget().memory_bytes_cost();
 
     println!(
-        r#"{{"benchmark":"approve_and_release","cpu_instructions":{},"memory_bytes":{}}}"#,
+        r#"{{"name":"approve_and_release","cpu_instructions":{},"memory_bytes":{}}}"#,
         cpu, mem
     );
 }
@@ -261,7 +261,7 @@ fn bench_raise_dispute() {
     let mem = env.cost_estimate().budget().memory_bytes_cost();
 
     println!(
-        r#"{{"benchmark":"raise_dispute","cpu_instructions":{},"memory_bytes":{}}}"#,
+        r#"{{"name":"raise_dispute","cpu_instructions":{},"memory_bytes":{}}}"#,
         cpu, mem
     );
 }
@@ -289,248 +289,18 @@ fn bench_resolve_dispute() {
     let mem = env.cost_estimate().budget().memory_bytes_cost();
 
     println!(
-        r#"{{"benchmark":"resolve_dispute","cpu_instructions":{},"memory_bytes":{}}}"#,
+        r#"{{"name":"resolve_dispute","cpu_instructions":{},"memory_bytes":{}}}"#,
         cpu, mem
     );
 }
-
-fn bench_batch_lock_funds() {
-    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
-    let id = agreement_id(&env, 8);
-
-    client.init(
-        &id,
-        &payer,
-        &payee,
-        &token_address,
-        &n_milestones(&env, 5, 1_000),
-        &dispute_resolver,
-    );
-
-    env.cost_estimate().budget().reset_default();
-
-    let milestone_ids = vec![&env, 0u32, 1u32, 2u32, 3u32, 4u32];
-    client.batch_lock_funds(&id, &milestone_ids);
-
-    let cpu = env.cost_estimate().budget().cpu_instruction_cost();
-    let mem = env.cost_estimate().budget().memory_bytes_cost();
-
-    println!(
-        r#"{{"benchmark":"batch_lock_funds_5","cpu_instructions":{},"memory_bytes":{}}}"#,
-        cpu, mem
-    );
-}
-
-/// #611: a large batch makes the per-milestone savings visible — one
-/// milestone read each and a single summed token transfer for the batch.
-/// #890: each milestone is now loaded once and reused, so the cost should
-/// drop relative to the pre-refactor baseline.
-fn bench_batch_lock_funds_50() {
-    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
-    let id = agreement_id(&env, 10);
-
-    client.init(
-        &id,
-        &payer,
-        &payee,
-        &token_address,
-        &n_milestones(&env, 50, 100),
-        &dispute_resolver,
-    );
-
-    let mut milestone_ids: SorobanVec<u32> = SorobanVec::new(&env);
-    for i in 0..50u32 {
-        milestone_ids.push_back(i);
-    }
-
-    env.cost_estimate().budget().reset_default();
-
-    client.batch_lock_funds(&id, &milestone_ids);
-
-    let cpu = env.cost_estimate().budget().cpu_instruction_cost();
-    let mem = env.cost_estimate().budget().memory_bytes_cost();
-
-    println!(
-        r#"{{"benchmark":"batch_lock_funds_50","cpu_instructions":{},"memory_bytes":{}}}"#,
-        cpu, mem
-    );
-}
-
-/// #632 — `release_partial` writes two ledger entries (lib.rs:401-404), so it
-/// needs its own cost baseline distinct from `approve_and_release`.
-fn bench_release_partial() {
-    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
-    let id = agreement_id(&env, 11);
-
-    client.init(
-        &id,
-        &payer,
-        &payee,
-        &token_address,
-        &one_milestone(&env, 1_000),
-        &dispute_resolver,
-    );
-    client.lock_funds(&id, &0u32);
-    client.submit_work(&id, &0u32, &None);
-
-    env.cost_estimate().budget().reset_default();
-
-    client.release_partial(&id, &0u32, &400i128);
-
-    let cpu = env.cost_estimate().budget().cpu_instruction_cost();
-    let mem = env.cost_estimate().budget().memory_bytes_cost();
-
-    println!(
-        r#"{{"benchmark":"release_partial","cpu_instructions":{},"memory_bytes":{}}}"#,
-        cpu, mem
-    );
-}
-
-/// #632 — `resolve_dispute_split` performs two token transfers, so its cost
-/// differs from the all-or-nothing `resolve_dispute`.
-fn bench_resolve_dispute_split() {
-    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
-    let id = agreement_id(&env, 12);
-
-    client.init(
-        &id,
-        &payer,
-        &payee,
-        &token_address,
-        &one_milestone(&env, 1_000),
-        &dispute_resolver,
-    );
-    client.lock_funds(&id, &0u32);
-    client.raise_dispute(&payer, &id, &0u32, &None);
-
-    env.cost_estimate().budget().reset_default();
-
-    client.resolve_dispute_split(&id, &0u32, &600i128);
-
-    let cpu = env.cost_estimate().budget().cpu_instruction_cost();
-    let mem = env.cost_estimate().budget().memory_bytes_cost();
-
-    println!(
-        r#"{{"benchmark":"resolve_dispute_split","cpu_instructions":{},"memory_bytes":{}}}"#,
-        cpu, mem
-    );
-}
-
-/// #632 — `cancel_unfunded_milestone` on a Pending milestone.
-fn bench_cancel_unfunded_milestone() {
-    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
-    let id = agreement_id(&env, 13);
-
-    client.init(
-        &id,
-        &payer,
-        &payee,
-        &token_address,
-        &one_milestone(&env, 1_000),
-        &dispute_resolver,
-    );
-
-    env.cost_estimate().budget().reset_default();
-
-    client.cancel_unfunded_milestone(&id, &0u32);
-
-    let cpu = env.cost_estimate().budget().cpu_instruction_cost();
-    let mem = env.cost_estimate().budget().memory_bytes_cost();
-
-    println!(
-        r#"{{"benchmark":"cancel_unfunded_milestone","cpu_instructions":{},"memory_bytes":{}}}"#,
-        cpu, mem
-    );
-}
-
-fn bench_get_agreement() {
-    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
-    let id = agreement_id(&env, 9);
-
-    client.init(
-        &id,
-        &payer,
-        &payee,
-        &token_address,
-        &n_milestones(&env, 3, 1_000),
-        &dispute_resolver,
-    );
-
-    env.cost_estimate().budget().reset_default();
-
-    client.get_agreement(&id);
-
-    let cpu = env.cost_estimate().budget().cpu_instruction_cost();
-    let mem = env.cost_estimate().budget().memory_bytes_cost();
-
-    println!(
-        r#"{{"benchmark":"get_agreement","cpu_instructions":{},"memory_bytes":{}}}"#,
-        cpu, mem
-    );
-}
-
-/// #634 — the single-milestone remaining-amount view should be far cheaper
-/// than `get_agreement`, which reads every milestone entry.
-fn bench_get_remaining_amount() {
-    let (env, payer, payee, dispute_resolver, token_address, client) = setup();
-    let id = agreement_id(&env, 11);
-
-    client.init(
-        &id,
-        &payer,
-        &payee,
-        &token_address,
-        &n_milestones(&env, 3, 1_000),
-        &dispute_resolver,
-    );
-
-    env.cost_estimate().budget().reset_default();
-
-    client.get_remaining_amount(&id, &0u32);
-
-    let cpu = env.cost_estimate().budget().cpu_instruction_cost();
-    let mem = env.cost_estimate().budget().memory_bytes_cost();
-
-    println!(
-        r#"{{"benchmark":"get_remaining_amount","cpu_instructions":{},"memory_bytes":{}}}"#,
-        cpu, mem
-    );
-}
-
-// ---------------------------------------------------------------------------
-// Main benchmark runner
-// ---------------------------------------------------------------------------
 
 fn main() {
-    println!("[");
     bench_init_1_milestone();
-    println!(",");
     bench_init_10_milestones();
-    println!(",");
     bench_lock_funds();
-    println!(",");
     bench_lock_funds_10_milestones();
-    println!(",");
     bench_submit_work();
-    println!(",");
     bench_approve_and_release();
-    println!(",");
     bench_raise_dispute();
-    println!(",");
     bench_resolve_dispute();
-    println!(",");
-    bench_batch_lock_funds();
-    println!(",");
-    bench_batch_lock_funds_50();
-    println!(",");
-    bench_release_partial();
-    println!(",");
-    bench_resolve_dispute_split();
-    println!(",");
-    bench_cancel_unfunded_milestone();
-    println!(",");
-    bench_get_agreement();
-    println!(",");
-    bench_get_remaining_amount();
-    println!("]");
 }

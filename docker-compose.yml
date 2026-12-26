@@ -6,7 +6,7 @@
 # CLI: `cargo run -p trellis_cli -- --network custom --rpc-url http://localhost:8000/soroban/rpc ...`
 services:
   stellar:
-    image: stellar/quickstart:latest
+    image: stellar/quickstart:v27.1.0
     command: ["--local", "--enable", "rpc"]
     ports:
       - "8000:8000"
@@ -16,11 +16,12 @@ services:
       retries: 60
 
   deployer:
-    image: rust:1.86
+    image: rust:1.88
     working_dir: /workspace
     volumes:
       - .:/workspace
       - cargo-cache:/usr/local/cargo/registry
+      - target-cache:/workspace/target
     depends_on:
       stellar:
         condition: service_healthy

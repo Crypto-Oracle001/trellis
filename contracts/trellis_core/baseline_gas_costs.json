@@ -1,61 +1,61 @@
 [
   {
-    "name": "initialize",
+    "benchmark": "init_1_milestone",
     "cpu_instructions": 125000,
     "memory_bytes": 4096
   },
   {
-    "name": "deposit",
+    "benchmark": "init_5_milestones",
     "cpu_instructions": 185000,
     "memory_bytes": 8192
   },
   {
-    "name": "withdraw",
+    "benchmark": "init_10_milestones",
     "cpu_instructions": 210000,
     "memory_bytes": 8192
   },
   {
-    "name": "transfer",
+    "benchmark": "create_milestone",
     "cpu_instructions": 165000,
     "memory_bytes": 6144
   },
   {
-    "name": "balance",
+    "benchmark": "approve_milestone",
     "cpu_instructions": 45000,
     "memory_bytes": 2048
   },
   {
-    "name": "get_config",
+    "benchmark": "release_milestone",
     "cpu_instructions": 38000,
     "memory_bytes": 2048
   },
   {
-    "name": "update_config",
+    "benchmark": "dispute_milestone",
     "cpu_instructions": 95000,
     "memory_bytes": 4096
   },
   {
-    "name": "pause",
+    "benchmark": "resolve_dispute",
     "cpu_instructions": 72000,
     "memory_bytes": 3072
   },
   {
-    "name": "unpause",
+    "benchmark": "cancel_milestone",
     "cpu_instructions": 72000,
     "memory_bytes": 3072
   },
   {
-    "name": "batch_transfer",
+    "benchmark": "get_milestone",
     "cpu_instructions": 420000,
     "memory_bytes": 16384
   },
   {
-    "name": "batch_withdraw",
+    "benchmark": "list_milestones",
     "cpu_instructions": 510000,
     "memory_bytes": 18432
   },
   {
-    "name": "query_stats",
+    "benchmark": "get_contract_stats",
     "cpu_instructions": 56000,
     "memory_bytes": 2560
   }

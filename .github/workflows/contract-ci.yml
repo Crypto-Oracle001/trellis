@@ -85,7 +85,7 @@ jobs:
     env:
       # cargo-audit and cargo-deny are installed as binaries and neither
       # compiles the workspace, so run them under the latest stable rustc.
-      # The rust-toolchain.toml pin (1.86) would otherwise be picked up by
+      # The rust-toolchain.toml pin (1.88) would otherwise be picked up by
       # rustup and reject current releases of these tools, which require
       # rustc >= 1.88.
       RUSTUP_TOOLCHAIN: stable
@@ -163,8 +163,15 @@ jobs:
       - name: Build (native)
         run: cargo build --frozen --workspace
 
-      - name: Build contract (wasm32)
-        run: cargo build --frozen --package trellis_core --target wasm32-unknown-unknown --release
+      - name: Install Stellar CLI
+        run: |
+          curl -fsSL -o stellar-cli.tar.gz https://github.com/stellar/stellar-cli/releases/download/v27.1.0/stellar-cli-27.1.0-x86_64-unknown-linux-gnu.tar.gz
+          tar -xzf stellar-cli.tar.gz && sudo mv stellar /usr/local/bin/stellar
+
+      - name: Build contract (wasm)
+        # Same command as scripts/dev-deploy.sh (#816) so local and CI WASM
+        # come from one build path.
+        run: stellar contract build --manifest-path contracts/trellis_core/Cargo.toml
 
       - name: Test
         run: cargo test --frozen --workspace

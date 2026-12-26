@@ -21,7 +21,7 @@ But the workflow also consumes files outside those paths:
 | `tests/cli_integration/**` | `cli-integration` job runs `tests/cli_integration/run.sh` | `contract-ci.yml` ~line 180 |
 | `.semgrep/**` | `semgrep` job: `semgrep scan --config .semgrep/soroban-rules.yaml` | `contract-ci.yml:57` |
 | `scripts/**` | `./scripts/check-readme-entrypoints.sh` | `contract-ci.yml:68` |
-| `rust-toolchain.toml` | Pins the toolchain (1.86.0) for every Rust job | repo root |
+| `rust-toolchain.toml` | Pins the toolchain (1.88.0) for every Rust job | repo root |
 
 A PR that edits only one of these — e.g. breaking `run.sh`, weakening a Semgrep rule, or bumping the Rust toolchain — merges without Contract CI running at all. The breakage then surfaces on the next unrelated contract PR.
 

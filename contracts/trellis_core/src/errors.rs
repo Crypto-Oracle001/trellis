@@ -52,7 +52,8 @@ pub enum TrellisError {
     /// No agreement exists in ledger storage for the supplied ID.
     AgreementNotFound = 3,
 
-    /// A milestone is invalid — e.g. zero amount or out-of-range index.
+    /// A milestone is invalid — e.g. zero amount, out-of-range index, or a
+    /// milestone passed to `init` that already carries a `proof_uri`.
     InvalidMilestone = 4,
 
     /// The requested operation is illegal given the current `EscrowStatus`.
@@ -145,6 +146,10 @@ pub enum TrellisError {
     /// payer by the payee. Rejecting it up front keeps an agreement's storage
     /// footprint bounded by something the contract controls.
     ///
+    /// Only `submit_work` returns this variant. A milestone passed to `init`
+    /// that already carries a `proof_uri` is rejected with
+    /// [`TrellisError::InvalidMilestone`] regardless of the URI's length.
+    ///
     /// Appended as discriminant `17` per the stability rule above (`16` is the
     /// highest already assigned).
     ProofUriTooLong = 17,
@@ -157,37 +162,4 @@ pub enum TrellisError {
     /// token contract or drain funds belonging to other milestones sharing the
     /// same pooled balance.
     ///
-    /// Appended as discriminant `18` per the stability rule above.
-    InvalidReleaseAmount = 18,
-
-    /// A token transfer into the contract credited less than the requested
-    /// amount (e.g. a fee-on-transfer token).
-    ///
-    /// Crediting the full amount anyway would leave the pooled balance short
-    /// and let later payouts drain other agreements' funds.
-    ///
-    /// Appended as discriminant `19` per the stability rule above.
-    TransferAmountMismatch = 19,
-
-    /// `raise_dispute` was called with a `reason_uri` longer than
-    /// [`crate::MAX_PROOF_URI_LEN`] (512 bytes).
-    ///
-    /// The URI is published in the dispute event and kept for the agreement's
-    /// lifetime, so an unbounded length would be a permanent storage/rent cost
-    /// imposed on the payer by the payee. Rejecting it up front keeps an
-    /// agreement's storage footprint bounded by something the contract
-    /// controls, mirroring the `proof_uri` cap enforced by `submit_work`.
-    ///
-    /// Appended as discriminant `20` per the stability rule above (`19` is the
-    /// highest already assigned).
-    ReasonUriTooLong = 20,
-
-    /// `rotate_resolver` was called with a `new_resolver` equal to the
-    /// agreement's current `dispute_resolver`.
-    ///
-    /// Rotating to the same address is a no-op that would otherwise emit a
-    /// misleading `trls_rrot` event suggesting the resolver changed.
-    ///
-    /// Appended as discriminant `21` per the stability rule above.
-    ResolverUnchanged = 21,
-}
+    /// Appended as discr

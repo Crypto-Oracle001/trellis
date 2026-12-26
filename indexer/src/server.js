@@ -132,6 +132,21 @@ export function createIndexerServer({
         return sendJson(res, 200, stats);
       }
 
+      if (req.method === 'GET' && pathname === '/agreements') {
+        const address = url.searchParams.get('address');
+        if (!address) {
+          return sendJson(res, 400, { error: 'address query parameter is required' });
+        }
+        if (!isValidStellarAddress(address)) {
+          return sendJson(res, 400, { error: 'invalid Stellar address' });
+        }
+        if (typeof store.agreementsForAddress !== 'function') {
+          return sendJson(res, 501, { error: 'agreements lookup not supported' });
+        }
+        const agreements = await store.agreementsForAddress(address);
+        return sendJson(res, 200, { address, agreements: agreements ?? [] });
+      }
+
       if (req.method === 'GET' && pathname === '/stream/events') {
         return handleStreamEvents(req, res, {
           store,
@@ -187,6 +202,13 @@ function parseLimit(raw) {
   const n = Number.parseInt(raw ?? '', 10);
   if (!Number.isFinite(n) || n <= 0) return DEFAULT_LIMIT;
   return Math.min(n, DEFAULT_MAX_LIMIT);
+}
+
+// Stellar account addresses are StrKey-encoded ed25519 public keys: 'G' + 55 base32 chars.
+const STELLAR_ADDRESS_RE = /^G[A-Z2-7]{55}$/;
+
+function isValidStellarAddress(address) {
+  return typeof address === 'string' && STELLAR_ADDRESS_RE.test(address);
 }
 
 function sendJson(res, status, payload) {

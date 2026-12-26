@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { nativeToScVal, type xdr } from '@stellar/stellar-sdk';
+import { nativeToScVal, StrKey, type xdr } from '@stellar/stellar-sdk';
 import { useContractInvoke } from './useContractInvoke';
 import { proofUriToScVal } from '../components/MilestoneActions';
 import { hexToBytes } from '../lib/format';
@@ -135,5 +135,87 @@ export function useMilestoneActions(
     proofUri,
     setProofUri,
     isUserPayee,
+  };
+}
+
+/**
+ * Validates a candidate resolver address. The contract expects a Stellar
+ * account (G...) or contract (C...) address; anything else is rejected before
+ * we ever ask the wallet to sign.
+ */
+export function validateResolverAddress(address: string): string | null {
+  const trimmed = address.trim();
+  if (!trimmed) return 'Please enter the new resolver address';
+  if (!StrKey.isValidEd25519PublicKey(trimmed) && !StrKey.isValidContract(trimmed)) {
+    return 'Enter a valid Stellar address (G... or C...)';
+  }
+  return null;
+}
+
+/**
+ * Agreement-level `rotate_resolver` action. Either the payer or the payee may
+ * initiate a rotation, but the contract requires both signatures, so the
+ * invocation is submitted with the connected wallet's key and the second party
+ * is prompted to co-sign by the wallet/contract client.
+ */
+export function useRotateResolver(agreement: Agreement, wallet: WalletLike, onSuccess?: () => void) {
+  const { invoke } = useContractInvoke();
+  const [rotating, setRotating] = useState(false);
+  const [rotateError, setRotateError] = useState<string | null>(null);
+  const [newResolver, setNewResolver] = useState('');
+
+  const isUserPayer = wallet.publicKey === agreement.payer;
+  const isUserPayee = wallet.publicKey === agreement.payee;
+  const canRotate = wallet.connected && (isUserPayer || isUserPayee);
+
+  const handleRotateResolver = async () => {
+    if (!wallet.connected || !wallet.publicKey) {
+      setRotateError('Please connect your wallet');
+      return;
+    }
+    if (!isUserPayer && !isUserPayee) {
+      setRotateError('Only the payer or payee can replace the resolver');
+      return;
+    }
+
+    const validationError = validateResolverAddress(newResolver);
+    if (validationError) {
+      setRotateError(validationError);
+      return;
+    }
+
+    const resolverAddress = newResolver.trim();
+    if (resolverAddress === agreement.resolver) {
+      setRotateError('That address is already the current resolver');
+      return;
+    }
+
+    setRotating(true);
+    setRotateError(null);
+
+    try {
+      const args = [
+        nativeToScVal(hexToBytes(agreement.agreement_id), { type: 'bytes' }),
+        nativeToScVal(resolverAddress, { type: 'address' }),
+      ];
+      // rotate_resolver requires both payer and payee signatures; the wallet
+      // collects the co-signature from the counterparty during submission.
+      await invoke('rotate_resolver', args, wallet.publicKey);
+      setNewResolver('');
+      onSuccess?.();
+    } catch (error) {
+      setRotateError(error instanceof Error ? error.message : 'Failed to replace resolver');
+    } finally {
+      setRotating(false);
+    }
+  };
+
+  return {
+    newResolver,
+    setNewResolver,
+    rotating,
+    rotateError,
+    canRotate,
+    handleRotateResolver,
   };
 }

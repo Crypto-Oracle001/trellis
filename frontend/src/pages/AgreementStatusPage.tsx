@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { addToHistory } from '../lib/history'
 import { isValidHexAgreementId } from '../lib/agreementId'
 import { useAgreement } from '../hooks/useAgreement'
@@ -11,19 +11,23 @@ const INVALID_AGREEMENT_ID = 'Invalid agreement ID. Must be a 64-character hex s
 
 function AgreementStatusPage() {
   const { id } = useParams<{ id: string }>()
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   // The URL is the source of truth for which agreement is shown, so
   // bookmarks, shared links and back/forward navigation all work.
-  const queriedId = id && isValidHexAgreementId(id) ? id : null
-  const invalidPath = !!id && !queriedId
-  const [searchId, setSearchId] = useState(id || '')
+  // `/status?id=` is supported for old links alongside `/agreement/:id`.
+  const queryId = searchParams.get('id') ?? undefined
+  const rawId = id ?? queryId
+  const queriedId = rawId && isValidHexAgreementId(rawId) ? rawId : null
+  const invalidPath = !!rawId && !queriedId
+  const [searchId, setSearchId] = useState(rawId || '')
   const [validationError, setValidationError] = useState<string | null>(null)
 
   // Keep the search box in sync when the URL changes (e.g. back button).
   useEffect(() => {
-    setSearchId(id || '')
+    setSearchId(rawId || '')
     setValidationError(null)
-  }, [id])
+  }, [rawId])
 
   const { agreement, isLoading, isError, error, errorKind, refetch } = useAgreement(queriedId)
   const { totalAmount } = useTotalAmount(queriedId)
@@ -85,8 +89,8 @@ function AgreementStatusPage() {
           Search
         </button>
       </form>
-      {validationError && (
-        <p className="mt-2 text-red-400 text-sm">{validationError}</p>
+      {inlineError && (
+        <p role="alert" className="mt-2 text-red-400 text-sm">{inlineError}</p>
       )}
 
       {/* Loading State */}
@@ -126,7 +130,7 @@ function AgreementStatusPage() {
       )}
 
       {/* Empty State */}
-      {!id && !isLoading && (
+      {!rawId && !isLoading && (
         <div className="mt-10 rounded-xl border border-navy-700 bg-navy-800/60 dark:bg-navy-800/60 light:bg-gray-50 p-8 text-center">
           <p className="text-gray-400">Enter an agreement ID above to view its details</p>
         </div>

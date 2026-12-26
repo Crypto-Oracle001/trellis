@@ -79,6 +79,12 @@ pub struct Milestone {
     /// plus each override) for liveness and rejects a dead one with
     /// [`crate::errors::TrellisError::InvalidToken`].
     pub token: Option<Address>,
+    /// Ledger timestamp recorded when the payee called `submit_work`.
+    ///
+    /// `None` until work is submitted. Used by `claim_after_review` to decide
+    /// whether the agreement's optional review period has elapsed so the payee
+    /// can claim payment when the payer never reviews the work.
+    pub submitted_at: Option<u64>,
     // NOTE: a `split: Option<MilestoneSplit>` field was briefly added here to
     // record a partial dispute outcome on the milestone itself. It was removed
     // because `Option<T>` over a `#[contracttype]` struct does not satisfy the
@@ -148,86 +154,20 @@ pub struct Agreement {
     /// there is no entrypoint that adds, removes, or resizes milestones after
     /// `init`, so it never needs recomputation.
     pub total_amount: i128,
+    /// Optional review period, in seconds, set at `init`.
+    ///
+    /// `None` disables the payee-side claim path entirely: `claim_after_review`
+    /// rejects the call and behaviour is unchanged from before the feature.
+    /// `Some(secs)` lets the payee claim a `WorkSubmitted` milestone once
+    /// `secs` have elapsed since `submit_work` without the payer approving.
+    pub review_period: Option<u64>,
     /// Cumulative amount already paid out to the payee per milestone via
     /// partial releases, keyed by milestone index.
     ///
     /// Empty at `init`; only `release_partial` inserts entries. A milestone
     /// with no entry has released nothing. The amount still held in escrow
     /// for a milestone is always `milestone.amount - released_amounts[id]`,
-    /// and every later payout (`approve_and_release`, `resolve_dispute`)
-    /// moves only that remainder, so the sum paid out for a milestone can
-    /// never exceed what was locked for it.
-    ///
-    /// Stored inside the agreement record rather than under its own ledger
-    /// key so it shares the agreement's TTL: a separately-archived counter
-    /// would silently read back as zero and allow a double payout.
+    /// and every later payout (`approve_and_release`, `claim_after_review`,
+    /// `resolve_dispute`, `resolve_dispute_split`) must respect it.
     pub released_amounts: Map<u32, i128>,
-}
-
-// ---------------------------------------------------------------------------
-// AgreementHeader — the on-chain form of an Agreement, minus its milestones
-// ---------------------------------------------------------------------------
-
-/// Ledger form of an [`Agreement`] with the milestone vector factored out.
-///
-/// #401: `DataKey::Agreement` used to store the whole `Agreement`, so every
-/// `lock_funds` / `submit_work` / `approve_and_release` / `raise_dispute` /
-/// `resolve_dispute` / `cancel_unfunded_milestone` call re-serialised *every*
-/// milestone back to storage even though only one had changed — per-transaction
-/// write cost, and therefore the fee paid, grew linearly with the agreement's
-/// milestone count.
-///
-/// The header now holds everything except `milestones`; each milestone lives
-/// under its own `DataKey::Milestone(agreement_id, index)` entry, so a
-/// single-milestone transition writes exactly one ledger entry.
-///
-/// This type is deliberately *not* part of the contract's public ABI:
-/// `get_agreement` still returns the full [`Agreement`], reassembled by
-/// `storage::read_agreement`, so no CLI/frontend caller changes.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AgreementHeader {
-    /// Globally unique identifier for this agreement (32-byte hash).
-    pub agreement_id: BytesN<32>,
-    /// The party funding the escrow (client / buyer).
-    pub payer: Address,
-    /// The party delivering work and receiving funds (contractor / seller).
-    pub payee: Address,
-    /// Default SAC or custom token contract used for payments.
-    ///
-    /// Applies to every milestone whose [`Milestone::token`] is `None`; a
-    /// milestone may override it to settle in a different token.
-    pub token: Address,
-    /// Trusted third-party address authorised to resolve disputes.
-    pub dispute_resolver: Address,
-    /// Sum of every milestone's `amount`. See [`Agreement::total_amount`].
-    pub total_amount: i128,
-    /// How many per-milestone entries this agreement owns.
-    ///
-    /// Fixed at `init` (nothing can resize the milestone list afterwards) and
-    /// what `storage::read_agreement` uses to know how many
-    /// `DataKey::Milestone` entries to read back.
-    pub milestone_count: u32,
-    /// Cumulative amount already paid out to the payee per milestone via
-    /// partial releases, keyed by milestone index.
-    ///
-    /// Empty at `init`; only `release_partial` inserts entries. A milestone
-    /// with no entry has released nothing. The amount still held in escrow
-    /// for a milestone is always `milestone.amount - released_amounts[id]`.
-    ///
-    /// This stays in the header rather than moving onto the per-milestone
-    /// entries because the same split #401 applies to the milestone vector
-    /// does not apply here: it is a small map that only `release_partial`
-    /// grows, so keeping it with the agreement-level data leaves every other
-    /// transition writing exactly one entry, as before.
-    pub released_amounts: Map<u32, i128>,
-    /// Milestones not yet `Completed` or `Refunded`.
-    ///
-    /// Starts at `milestone_count` and is decremented by every transition into
-    /// one of those two states, so completion checks never read the milestone
-    /// entries.
-    pub open_milestones: u32,
-    /// How many milestones ended `Refunded`; the other settled ones are
-    /// `Completed`. Only used to fill the `agreement_completed` event.
-    pub refunded_milestones: u32,
 }

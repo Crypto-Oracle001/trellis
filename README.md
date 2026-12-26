@@ -1003,3 +1003,6 @@ MIT — see [LICENSE](./LICENSE) for the full text.
 
 <!-- handsoff-issue-768 -->
 - #768: Indexer `/events` paging with `beforeLedger` drops events in the boundary ledger
+
+<!-- handsoff-issue-920 -->
+- #920: Create form labels and errors are not linked to their inputs
